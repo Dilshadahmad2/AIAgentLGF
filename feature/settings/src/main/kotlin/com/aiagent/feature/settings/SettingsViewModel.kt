@@ -37,7 +37,26 @@ data class LocalState(
     /** Set while asking to confirm sign-out: how many changes would be lost. */
     val confirmSignOut: Int? = null,
     val signingOut: Boolean = false,
+    val vault: VaultDialog? = null,
+    val savingVault: Boolean = false,
+    val vaultError: String? = null,
 )
+
+/** Changing the password or recovery code. */
+sealed interface VaultDialog {
+    data object Password : VaultDialog
+
+    data object BackupEmail : VaultDialog
+
+    data class NewCode(
+        val code: String,
+        val backupEmail: String,
+    ) : VaultDialog
+
+    data class Done(
+        val message: String,
+    ) : VaultDialog
+}
 
 @HiltViewModel
 class SettingsViewModel
@@ -81,6 +100,34 @@ class SettingsViewModel
         fun removeWord(word: String) = run { words.remove(word) }
 
         fun syncNow() = run { auth.syncNow() }
+
+        fun openVault(dialog: VaultDialog) = local.update { it.copy(vault = dialog, vaultError = null) }
+
+        fun closeVault() = local.update { if (it.savingVault) it else it.copy(vault = null, vaultError = null) }
+
+        fun changePassword(password: String) = saveVault("Password changed. Use it on your next phone.") { auth.changePassword(password) }
+
+        fun makeCode(backupEmail: String) = openVault(VaultDialog.NewCode(auth.newRecoveryCode(), backupEmail.trim()))
+
+        fun codeSaved(code: String) = saveVault("New recovery code is active. The old one no longer works.") { auth.useRecoveryCode(code) }
+
+        private fun saveVault(
+            message: String,
+            block: suspend () -> Unit,
+        ) {
+            if (local.value.savingVault) return
+            local.update { it.copy(savingVault = true, vaultError = null) }
+            viewModelScope.launch {
+                try {
+                    block()
+                    local.update { it.copy(savingVault = false, vault = VaultDialog.Done(message)) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    local.update { it.copy(savingVault = false, vaultError = e.userMessage()) }
+                }
+            }
+        }
 
         fun askSignOut() {
             if (local.value.signingOut) return

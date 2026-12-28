@@ -4,7 +4,6 @@ import com.aiagent.core.data.auth.CloudSession
 import com.aiagent.core.data.auth.SignInNeededException
 import com.aiagent.core.data.userMessage
 import com.aiagent.core.data.vault.DocumentStore
-import com.aiagent.core.data.vault.Vault
 import com.aiagent.core.database.DocumentDao
 import com.aiagent.core.model.SyncState
 import com.aiagent.core.network.cloud.CloudFile
@@ -22,7 +21,7 @@ import javax.inject.Singleton
 
 /**
  * Two-way sync with the user's own cloud folder. Files there:
- * `vault.json` (the chat key), `c_<id>.enc` (an encrypted document), `d_<id>` (marks one as deleted).
+ * `vault.json` (the chat key, locked with the password), `c_<id>.enc` (an encrypted document), `d_<id>` (marks one as deleted).
  */
 @Singleton
 class SyncManager
@@ -31,7 +30,7 @@ class SyncManager
         private val session: CloudSession,
         private val dao: DocumentDao,
         private val documents: DocumentStore,
-        private val vault: Vault,
+        private val cloudVault: CloudVault,
     ) {
         private val mutex = Mutex()
         private val _state = MutableStateFlow<SyncState>(SyncState.Idle)
@@ -50,6 +49,10 @@ class SyncManager
                         throw e
                     } catch (e: SignInNeededException) {
                         SyncState.Failed(e.message.orEmpty(), needsSignIn = true)
+                    } catch (e: VaultReplacedException) {
+                        SyncState.Failed(e.message.orEmpty(), needsSignIn = true)
+                    } catch (e: DamagedVaultException) {
+                        SyncState.Failed(e.message.orEmpty(), needsSignIn = true)
                     } catch (e: Exception) {
                         SyncState.Failed(e.userMessage())
                     }
@@ -66,11 +69,8 @@ class SyncManager
 
         internal suspend fun syncWith(store: CloudStore) {
             val files = store.list()
-            if (files.none { it.name == VaultFile.NAME }) {
-                // The user wiped the app's cloud data. Put everything this phone has back.
-                store.create(VaultFile.NAME, VaultFile.encode(vault.key()))
-                dao.markAllDirty()
-            }
+            // If the user wiped the app's cloud data, put everything this phone has back.
+            cloudVault.check(store, files, onRestored = dao::markAllDirty)
             val remote = files.filter { it.name.startsWith(DOC) }.associateBy { it.name.removePrefix(DOC).removeSuffix(EXT) }
             val deleted = files.filter { it.name.startsWith(DELETED) }.map { it.name.removePrefix(DELETED) }.toMutableSet()
 

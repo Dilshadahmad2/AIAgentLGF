@@ -18,9 +18,35 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+sealed interface AuthPage {
+    data object Choose : AuthPage
+
+    data class NewPassword(
+        val email: String,
+    ) : AuthPage
+
+    data class SaveCode(
+        val email: String,
+        val code: String,
+        val backupEmail: String,
+    ) : AuthPage
+
+    data class Unlock(
+        val email: String,
+        /** Another phone set up the account while this one was choosing a password. */
+        val late: Boolean = false,
+    ) : AuthPage
+
+    data class Forgot(
+        val email: String,
+    ) : AuthPage
+}
+
 data class AuthUiState(
+    val page: AuthPage = AuthPage.Choose,
     val connecting: StorageType? = null,
     val launch: SignInStep? = null,
+    val busy: Boolean = false,
     val error: String? = null,
     val done: Boolean = false,
 )
@@ -39,38 +65,97 @@ class AuthViewModel
             if (_state.value.connecting != null) return
             // Survives the app being killed while the browser is in front.
             saved[PENDING] = type.name
-            attempt(type) {
-                when (val step = auth.begin(type)) {
-                    SignInStep.Done -> _state.update { it.copy(done = true) }
-                    else -> _state.update { it.copy(launch = step) }
-                }
-            }
+            attempt(AuthUiState(connecting = type)) { show(auth.begin(type)) }
         }
 
         fun launched() = _state.update { it.copy(launch = null) }
 
         fun returned(data: Intent?) {
             val type = StorageType.entries.find { it.name == saved.get<String>(PENDING) } ?: return
-            attempt(type) {
-                auth.complete(type, data)
-                _state.update { it.copy(done = true) }
+            attempt(AuthUiState(connecting = type)) { show(auth.complete(type, data)) }
+        }
+
+        fun createPassword(
+            password: String,
+            backupEmail: String,
+        ) {
+            val page = _state.value.page as? AuthPage.NewPassword ?: return
+            attempt {
+                val code = auth.prepareVault(password)
+                _state.value = AuthUiState(AuthPage.SaveCode(page.email, code, backupEmail.trim()))
             }
         }
 
+        fun codeSaved() =
+            attempt {
+                val step = auth.createVault()
+                if (step is SignInStep.Unlock) {
+                    _state.value = AuthUiState(AuthPage.Unlock(step.email, late = true))
+                } else {
+                    show(step)
+                }
+            }
+
+        fun unlock(password: String) =
+            attempt {
+                auth.unlock(password)
+                show(SignInStep.Done)
+            }
+
+        fun forgot() =
+            _state.update {
+                val page = it.page as? AuthPage.Unlock ?: return@update it
+                AuthUiState(AuthPage.Forgot(page.email))
+            }
+
+        fun recover(
+            code: String,
+            newPassword: String,
+        ) = attempt {
+            auth.recover(code, newPassword)
+            show(SignInStep.Done)
+        }
+
+        fun back() {
+            val current = _state.value
+            if (current.busy) return
+            when (val page = current.page) {
+                AuthPage.Choose -> Unit
+                is AuthPage.Forgot -> _state.value = AuthUiState(AuthPage.Unlock(page.email))
+                is AuthPage.SaveCode -> _state.value = AuthUiState(AuthPage.NewPassword(page.email))
+                is AuthPage.NewPassword, is AuthPage.Unlock -> attempt {
+                    auth.cancelPending()
+                    _state.value = AuthUiState()
+                }
+            }
+        }
+
+        private fun show(step: SignInStep) =
+            _state.update {
+                when (step) {
+                    SignInStep.Done -> it.copy(done = true)
+                    is SignInStep.NewPassword -> AuthUiState(AuthPage.NewPassword(step.email))
+                    is SignInStep.Unlock -> AuthUiState(AuthPage.Unlock(step.email))
+                    is SignInStep.OpenPicker, is SignInStep.OpenScreen -> it.copy(launch = step)
+                }
+            }
+
+        /** Runs [block], going back to the page it started from if it fails. */
         private fun attempt(
-            type: StorageType,
+            during: AuthUiState = _state.value.copy(busy = true, error = null),
             block: suspend () -> Unit,
         ) {
-            _state.update { AuthUiState(connecting = type) }
+            if (_state.value.busy) return
+            _state.value = during
             viewModelScope.launch {
                 try {
                     block()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: SignInCancelledException) {
-                    _state.value = AuthUiState()
+                    _state.value = AuthUiState(during.page)
                 } catch (e: Exception) {
-                    _state.value = AuthUiState(error = e.userMessage())
+                    _state.value = AuthUiState(during.page, error = e.userMessage())
                 }
             }
         }

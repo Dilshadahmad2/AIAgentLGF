@@ -10,7 +10,8 @@ import javax.inject.Singleton
 
 /**
  * Holds the key that encrypts all chats. One key per account, shared by the user's devices through
- * their own cloud folder. On this phone it is stored sealed by the Android Keystore.
+ * their own cloud folder, where it is locked with their password. On this phone it is stored sealed by the
+ * Android Keystore.
  */
 @Singleton
 class Vault

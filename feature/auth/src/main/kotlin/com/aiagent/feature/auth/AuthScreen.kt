@@ -1,5 +1,6 @@
 package com.aiagent.feature.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,7 +65,12 @@ fun AuthRoute(
     }
     LaunchedEffect(state.done) { if (state.done) onDone() }
 
-    AuthScreen(state, onChoose = viewModel::choose, onBack = onBack)
+    BackHandler(enabled = state.page != AuthPage.Choose, onBack = viewModel::back)
+    if (state.page == AuthPage.Choose) {
+        AuthScreen(state, onChoose = viewModel::choose, onBack = onBack)
+    } else {
+        VaultScreen(state, viewModel)
+    }
 }
 
 @Composable
@@ -87,7 +93,8 @@ private fun AuthScreen(
             Text("Where should your chats be kept?", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "They're encrypted and saved in your own account. Sign in with the same one on another phone to get them back.",
+                "They're locked with your password and saved in your own account. Sign in with the same account and " +
+                    "password on another phone to get them back.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
