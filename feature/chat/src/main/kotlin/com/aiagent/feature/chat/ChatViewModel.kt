@@ -8,6 +8,7 @@ import com.aiagent.core.data.AiSettingsRepository
 import com.aiagent.core.data.ChatRepository
 import com.aiagent.core.data.ConversationRepository
 import com.aiagent.core.data.PrivateWordsRepository
+import com.aiagent.core.data.TextMasker
 import com.aiagent.core.data.auth.AuthRepository
 import com.aiagent.core.data.userMessage
 import com.aiagent.core.model.AppSettings
@@ -15,15 +16,18 @@ import com.aiagent.core.model.AttachedText
 import com.aiagent.core.model.Conversation
 import com.aiagent.core.model.ConversationSummary
 import com.aiagent.core.model.MaskResult
+import com.aiagent.core.model.NameModelState
 import com.aiagent.core.model.SyncState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapLatest
@@ -52,6 +56,17 @@ data class DraftFiles(
     val toCheck: Boolean = false,
 )
 
+/** [mask] is the result for exactly this chat, text and files. */
+data class DraftPreview(
+    val conversationId: String,
+    val text: String,
+    val files: List<AttachedText>,
+    val mask: MaskResult,
+)
+
+/** What to do once the user has decided about names. */
+enum class NamesQuestion { SEND, RETRY }
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ChatViewModel
@@ -61,6 +76,7 @@ class ChatViewModel
         private val chats: ChatRepository,
         private val conversations: ConversationRepository,
         private val words: PrivateWordsRepository,
+        private val masker: TextMasker,
         private val auth: AuthRepository,
         ai: AiSettingsRepository,
     ) : ViewModel() {
@@ -71,6 +87,13 @@ class ChatViewModel
         private val _files = MutableStateFlow(DraftFiles())
 
         val files: StateFlow<DraftFiles> = _files.asStateFlow()
+        private val _askNames = MutableStateFlow<NamesQuestion?>(null)
+
+        /** The user said it's fine to send without the name check, until the app is closed. */
+        private var sendWithoutNames = false
+
+        /** Set when something should be sent but names can't be checked. */
+        val askNames: StateFlow<NamesQuestion?> = _askNames.asStateFlow()
         val draft: StateFlow<String> = _draft.asStateFlow()
         val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -87,14 +110,25 @@ class ChatViewModel
                     }
                 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
-        /** How the draft will look to the AI. Null while it is being worked out. */
-        val preview: StateFlow<MaskResult?> =
-            combine(conversationId, _draft, _files, words.words) { id, text, files, _ -> Triple(id, text, files.ready) }
-                .mapLatest { (id, text, files) ->
+        val nameModel: StateFlow<NameModelState> = masker.nameModel
+
+        private val draftParts = combine(conversationId, _draft, _files) { id, text, files -> Triple(id, text, files.ready) }
+        private val maskSettings =
+            combine(words.words, words.shown, masker.nameModel) { hidden, shown, model ->
+                Triple(hidden, shown, model == NameModelState.Ready)
+            }.distinctUntilChanged()
+
+        /** How the draft will look to the AI. Belongs to an older draft while the new one is being worked out. */
+        val preview: StateFlow<DraftPreview?> =
+            combine(draftParts, maskSettings, ::Pair)
+                .mapLatest { (parts, _) ->
+                    val (id, text, files) = parts
                     if (text.isBlank() && files.isEmpty()) {
-                        MaskResult("", emptyMap(), emptyList())
+                        null
                     } else {
-                        attempt { chats.preview(id, text, files) }
+                        // Finding names is slow. Wait for a pause in typing.
+                        delay(TYPING_PAUSE_MS)
+                        attempt { chats.preview(id, text, files) }?.let { DraftPreview(id, text, files, it) }
                     }
                 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -158,17 +192,52 @@ class ChatViewModel
             val text = _draft.value.trim()
             val files = _files.value
             if ((text.isEmpty() && files.ready.isEmpty()) || files.reading > 0 || state.value.streaming != null) return
+            if (!namesAllowSending(NamesQuestion.SEND)) return
             _draft.value = ""
             _files.value = DraftFiles()
             run(
                 onFailure = {
                     _draft.value = text
                     _files.value = files
+                    // The model may have just failed. Ask now instead of on the next try.
+                    namesAllowSending(NamesQuestion.SEND)
                 },
-            ) { chats.send(conversationId.value, text, files.ready) }
+            ) { chats.send(conversationId.value, text, files.ready, skipNames()) }
         }
 
-        fun retry() = run { chats.retry(conversationId.value) }
+        fun retry() {
+            if (!namesAllowSending(NamesQuestion.RETRY)) return
+            run { chats.retry(conversationId.value, skipNames()) }
+        }
+
+        fun downloadNames() {
+            _askNames.value = null
+            masker.downloadNameModel()
+        }
+
+        fun cancelNamesDownload() = masker.cancelNameModelDownload()
+
+        fun sendAnyway() {
+            val question = _askNames.value ?: return
+            _askNames.value = null
+            sendWithoutNames = true
+            if (question == NamesQuestion.SEND) send() else retry()
+        }
+
+        fun dismissNames() {
+            _askNames.value = null
+        }
+
+        fun showName(name: String) = run { words.show(name) }
+
+        /** Never uses the permission when the check works. */
+        private fun skipNames() = sendWithoutNames && masker.nameModel.value != NameModelState.Ready
+
+        private fun namesAllowSending(question: NamesQuestion): Boolean {
+            if (masker.nameModel.value == NameModelState.Ready || sendWithoutNames) return true
+            _askNames.value = question
+            return false
+        }
 
         fun stop() = chats.stop(conversationId.value)
 
@@ -205,6 +274,7 @@ class ChatViewModel
 
         private companion object {
             const val ID = "conversation_id"
+            const val TYPING_PAUSE_MS = 250L
             const val MAX_FILES = 5
             const val MAX_CHARS = 120_000
         }

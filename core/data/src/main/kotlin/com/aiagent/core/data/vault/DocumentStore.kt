@@ -14,6 +14,8 @@ import javax.inject.Singleton
 @Serializable
 internal data class WordList(
     val words: List<String> = emptyList(),
+    /** Names the model finds but the user wants the AI to see. */
+    val shown: List<String> = emptyList(),
     val updatedAt: Long = 0,
 )
 
@@ -36,7 +38,7 @@ class DocumentStore
 
         suspend fun updateConversation(
             id: String,
-            change: (Conversation?) -> Conversation?,
+            change: suspend (Conversation?) -> Conversation?,
         ): Conversation? =
             mutex.withLock {
                 val row = dao.get(id)
@@ -48,10 +50,12 @@ class DocumentStore
                 stamped
             }
 
-        internal suspend fun saveWords(words: List<String>) =
+        internal suspend fun updateWords(change: (WordList) -> WordList) =
             mutex.withLock {
                 val row = dao.get(WORDS_ID)
-                write(row, WordList(words, nextTimestamp(row)), dirty = true)
+                val current = row?.let { words(it) } ?: WordList()
+                val next = change(current)
+                if (next != current) write(row, next.copy(updatedAt = nextTimestamp(row)), dirty = true)
             }
 
         suspend fun delete(id: String) = mutex.withLock { dao.markDeleted(id) }
@@ -121,8 +125,15 @@ class DocumentStore
             remote: Conversation,
         ): Conversation {
             // The two sides may have used one placeholder for different values. Masking always starts from
-            // the real text again, so the local map can win; `sentText` is only a record.
-            val messages = (remote.messages + local.messages).associateBy { it.id }.values.sortedBy { it.createdAt }
+            // the real text again, so the local map can win; `sentText` is only a record. The names that drop
+            // out of the map must be found again.
+            val conflict = remote.tokens.any { (token, value) -> token in local.tokens && local.tokens[token] != value }
+            val messages =
+                (remote.messages + local.messages)
+                    .associateBy { it.id }
+                    .values
+                    .sortedBy { it.createdAt }
+                    .map { if (conflict) it.copy(namesChecked = false) else it }
             return local.copy(
                 messages = messages,
                 tokens = remote.tokens + local.tokens,

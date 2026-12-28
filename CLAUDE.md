@@ -8,7 +8,9 @@ before sending and swapped back in the reply. There is no server of ours. Chats 
 user's own Google Drive (hidden app folder) or OneDrive (app folder).
 
 ## Rules that must hold
-- Only `ChatRepository` sends text to an AI, and only after `PrivacyMasker`. Every turn is masked again from the real text.
+- Only `ChatRepository` sends text to an AI, and only after `TextMasker`. Every turn is masked again from the real text.
+- If the name model is missing or fails, the user is asked before anything is sent. Never skip it silently.
+- ONNX Runtime stays at a version without telemetry (1.32.0 has it).
 - The placeholder map is stored encrypted with the chat and is never sent.
 - The chat key goes to the cloud only locked with the password and with the recovery code (`VaultFile`). Check that the
   folder belongs to our key (`CloudVault.check`) before every upload. We can't reset a lost password.
@@ -19,7 +21,8 @@ user's own Google Drive (hidden app folder) or OneDrive (app folder).
 - Markdown links and images in replies stay plain text: opening one could leak a restored value.
 
 ## Where things are
-- `core:privacy` detection and masking
+- `core:privacy` pattern detection and masking
+- `core:names` on-device model for names, companies and places (nym int8, downloaded once)
 - `core:security` AES-GCM and Android Keystore
 - `core:files` text from images, PDF and Word files, on the phone
 - `core:network` AI clients and cloud folders
@@ -29,4 +32,4 @@ user's own Google Drive (hidden app folder) or OneDrive (app folder).
 Google Cloud and Azure registration: `SETUP.md`.
 
 ## Next
-1. Small on-device detection model for names, companies and places. The user must pick the model before any download.
+1. Try everything on a real phone: logins, sync, files, name detection speed

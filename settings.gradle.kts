@@ -26,6 +26,7 @@ include(
     ":core:designsystem",
     ":core:network",
     ":core:files",
+    ":core:names",
     ":core:database",
     ":core:datastore",
     ":core:data",

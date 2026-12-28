@@ -99,7 +99,9 @@ fun SettingsRoute(
         ) {
             AiSection(settings, local, viewModel)
             HorizontalDivider()
-            WordsSection(state.words, viewModel::addWord, viewModel::removeWord)
+            NamesSection(state.words, viewModel::downloadNames, viewModel::cancelNamesDownload, viewModel::addWord)
+            HorizontalDivider()
+            WordsSection(state.words.hidden, viewModel::addWord, viewModel::removeWord)
             HorizontalDivider()
             settings.account?.let {
                 StorageSection(it, state.sync, local.signingOut, viewModel::syncNow, onConnectStorage, viewModel::askSignOut)
@@ -143,8 +145,8 @@ private fun WordsSection(
     var word by remember { mutableStateOf("") }
     Section("Private words") {
         Text(
-            "Names, companies or projects to hide from every AI. Emails, numbers and passwords are found automatically, " +
-                "but names often aren't, so add the ones that matter.",
+            "Words to hide from every AI, always. The app finds most private details by itself but can miss some, " +
+                "so add the names and projects that matter.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
