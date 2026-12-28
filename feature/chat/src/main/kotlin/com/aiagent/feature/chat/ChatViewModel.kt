@@ -1,5 +1,6 @@
 package com.aiagent.feature.chat
 
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.aiagent.core.data.PrivateWordsRepository
 import com.aiagent.core.data.auth.AuthRepository
 import com.aiagent.core.data.userMessage
 import com.aiagent.core.model.AppSettings
+import com.aiagent.core.model.AttachedText
 import com.aiagent.core.model.Conversation
 import com.aiagent.core.model.ConversationSummary
 import com.aiagent.core.model.MaskResult
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
@@ -38,6 +41,15 @@ data class ChatUiState(
     val streaming: String? = null,
     val settings: AppSettings = AppSettings(),
     val loaded: Boolean = false,
+)
+
+/** Files that will go with the next message. */
+data class DraftFiles(
+    val ready: List<AttachedText> = emptyList(),
+    /** How many are still being read. */
+    val reading: Int = 0,
+    /** A new file was read, so the user should see what the AI will get. */
+    val toCheck: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -56,6 +68,9 @@ class ChatViewModel
         private val _draft = MutableStateFlow("")
         private val _error = MutableStateFlow<String?>(null)
 
+        private val _files = MutableStateFlow(DraftFiles())
+
+        val files: StateFlow<DraftFiles> = _files.asStateFlow()
         val draft: StateFlow<String> = _draft.asStateFlow()
         val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -74,9 +89,13 @@ class ChatViewModel
 
         /** How the draft will look to the AI. Null while it is being worked out. */
         val preview: StateFlow<MaskResult?> =
-            combine(conversationId, _draft, words.words) { id, text, _ -> id to text }
-                .mapLatest { (id, text) ->
-                    if (text.isBlank()) MaskResult("", emptyMap(), emptyList()) else attempt { chats.preview(id, text) }
+            combine(conversationId, _draft, _files, words.words) { id, text, files, _ -> Triple(id, text, files.ready) }
+                .mapLatest { (id, text, files) ->
+                    if (text.isBlank() && files.isEmpty()) {
+                        MaskResult("", emptyMap(), emptyList())
+                    } else {
+                        attempt { chats.preview(id, text, files) }
+                    }
                 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
         init {
@@ -98,6 +117,35 @@ class ChatViewModel
             _draft.value = text
         }
 
+        /** Reads the text out of the picked files. */
+        fun attach(picked: List<Uri>) {
+            val current = _files.value
+            val room = MAX_FILES - current.ready.size - current.reading
+            if (picked.size > room) _error.value = "Up to $MAX_FILES files per message."
+            val uris = picked.take(room.coerceAtLeast(0))
+            _files.update { it.copy(reading = it.reading + uris.size) }
+            viewModelScope.launch {
+                uris.forEach { uri ->
+                    val file = attempt { chats.read(uri) }
+                    _files.update { before ->
+                        val done = before.copy(reading = before.reading - 1)
+                        when {
+                            file == null -> done
+                            before.ready.sumOf { it.text.length } + file.text.length > MAX_CHARS -> {
+                                _error.value = "${file.name} doesn't fit. That's too much text for one message."
+                                done
+                            }
+                            else -> done.copy(ready = before.ready + file, toCheck = true)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun removeFile(id: String) = _files.update { it.copy(ready = it.ready.filter { file -> file.id != id }) }
+
+        fun checkShown() = _files.update { it.copy(toCheck = false) }
+
         fun newChat() {
             saved[ID] = UUID.randomUUID().toString()
         }
@@ -108,9 +156,16 @@ class ChatViewModel
 
         fun send() {
             val text = _draft.value.trim()
-            if (text.isEmpty() || state.value.streaming != null) return
+            val files = _files.value
+            if ((text.isEmpty() && files.ready.isEmpty()) || files.reading > 0 || state.value.streaming != null) return
             _draft.value = ""
-            run(onFailure = { _draft.value = text }) { chats.send(conversationId.value, text) }
+            _files.value = DraftFiles()
+            run(
+                onFailure = {
+                    _draft.value = text
+                    _files.value = files
+                },
+            ) { chats.send(conversationId.value, text, files.ready) }
         }
 
         fun retry() = run { chats.retry(conversationId.value) }
@@ -150,5 +205,7 @@ class ChatViewModel
 
         private companion object {
             const val ID = "conversation_id"
+            const val MAX_FILES = 5
+            const val MAX_CHARS = 120_000
         }
     }

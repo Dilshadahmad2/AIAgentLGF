@@ -4,10 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,9 +38,11 @@ internal fun UserMessage(
     var showSent by rememberSaveable(message.id) { mutableStateOf(false) }
     val sent = message.sentText
     val hasHidden = sent != null && sent != message.text
+    val showingSent = showSent && sent != null
     val showing = if (showSent && sent != null) sent else message.text
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        SelectionContainer {
+        message.files.forEach { FileLabel(it.name) }
+        if (showing.isNotBlank()) SelectionContainer {
             Text(
                 highlight(showing, if (showSent) tokens.keys else tokens.values),
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -45,6 +50,8 @@ internal fun UserMessage(
                     Modifier
                         .widthIn(max = 320.dp)
                         .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                        // Text from files can be very long.
+                        .then(if (showingSent) Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()) else Modifier)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }

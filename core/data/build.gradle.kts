@@ -13,6 +13,7 @@ dependencies {
     api(project(":core:model"))
     implementation(project(":core:privacy"))
     implementation(project(":core:security"))
+    implementation(project(":core:files"))
     implementation(project(":core:network"))
     implementation(project(":core:database"))
     implementation(project(":core:datastore"))

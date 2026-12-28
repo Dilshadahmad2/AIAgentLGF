@@ -24,6 +24,7 @@ object PrivacyMasker {
     ): MaskResult {
         // Same length as text, so spans line up. Makes non-Latin digits visible to the patterns.
         val scan = String(CharArray(text.length) { asciiDigit(text[it]) })
+        val oneLine = scan.replace('\n', ' ')
         val taken = mutableListOf<Span>()
 
         fun take(span: Span) {
@@ -37,7 +38,8 @@ object PrivacyMasker {
             .forEach { word -> wordRegex(word).findAll(text).forEach { take(it.range.toSpan("PRIVATE")) } }
         // Structured data goes before known values, so a known short value can't split a longer secret.
         Detectors.all.forEach { detector ->
-            detector.regex.findAll(scan).forEach { match ->
+            val wrapped = if (detector.wraps) detector.regex.findAll(oneLine) else emptySequence()
+            (detector.regex.findAll(scan) + wrapped).forEach { match ->
                 val group = match.groups[detector.group] ?: return@forEach
                 if (detector.accept(group.value)) take(group.range.toSpan(detector.kind))
             }
@@ -50,14 +52,14 @@ object PrivacyMasker {
             }
 
         val allTokens = LinkedHashMap(tokens)
-        val byValue = tokens.entries.associateTo(HashMap()) { it.value.lowercase() to it.key }
+        val byValue = tokens.entries.associateTo(HashMap()) { sameValue(it.value) to it.key }
         val used = LinkedHashMap<String, ProtectedItem>()
         val out = StringBuilder()
         var position = 0
         taken.sortedBy { it.start }.forEach { span ->
             val value = text.substring(span.start, span.end)
             val token =
-                byValue.getOrPut(value.lowercase()) {
+                byValue.getOrPut(sameValue(value)) {
                     nextToken(span.kind, allTokens.keys).also { allTokens[it] = value }
                 }
             used[token] = ProtectedItem(token, value)
@@ -88,12 +90,19 @@ object PrivacyMasker {
         return "[${kind}_$index]"
     }
 
-    private fun wordRegex(value: String) =
-        Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(value) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    private fun sameValue(value: String) = value.lowercase().replace(SPACES, " ")
+
+    /** Any space may also be a line break, as in text from files. */
+    private fun wordRegex(value: String): Regex {
+        val words = value.trim().split(SPACES).joinToString("\\s+") { Regex.escape(it) }
+        return Regex("(?<![\\p{L}\\p{N}])$words(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    }
 
     private fun asciiDigit(char: Char): Char = if (char > '9' && char.isDigit()) '0' + char.digitToInt() else char
 
     private fun IntRange.toSpan(kind: String) = Span(first, last + 1, kind)
+
+    private val SPACES = Regex("\\s+")
 
     // Models sometimes escape the brackets as markdown.
     private val TOKEN = Regex("""\\?\[([A-Z]+_[0-9]+)\\?\]""")

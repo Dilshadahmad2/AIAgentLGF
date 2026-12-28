@@ -1,5 +1,7 @@
 package com.aiagent.feature.chat
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Button
@@ -62,6 +65,9 @@ import com.aiagent.core.model.MaskResult
 import com.aiagent.core.model.Role
 import kotlinx.coroutines.launch
 
+private val FILE_TYPES =
+    arrayOf("image/*", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
 @Composable
 fun ChatRoute(
     onOpenSettings: () -> Unit,
@@ -69,6 +75,7 @@ fun ChatRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
+    val files by viewModel.files.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -77,6 +84,15 @@ fun ChatRoute(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var showPreview by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.attach(it) }
+
+    LaunchedEffect(files.toCheck, files.reading) {
+        if (files.toCheck && files.reading == 0) {
+            showPreview = true
+            viewModel.checkShown()
+        }
+    }
 
     LaunchedEffect(error) {
         error?.let {
@@ -114,9 +130,12 @@ fun ChatRoute(
         ChatScreen(
             state = state,
             draft = draft,
+            files = files,
             preview = preview,
             snackbar = snackbar,
             onDraftChange = viewModel::onDraftChange,
+            onAttach = { picker.launch(FILE_TYPES) },
+            onRemoveFile = viewModel::removeFile,
             onSend = viewModel::send,
             onStop = viewModel::stop,
             onRetry = viewModel::retry,
@@ -128,7 +147,7 @@ fun ChatRoute(
     }
 
     val shown = preview
-    if (showPreview && shown != null && draft.isNotBlank()) {
+    if (showPreview && shown != null && (draft.isNotBlank() || files.ready.isNotEmpty())) {
         PreviewSheet(shown, onHideWord = viewModel::hideWord, onDismiss = { showPreview = false })
     }
 }
@@ -138,9 +157,12 @@ fun ChatRoute(
 private fun ChatScreen(
     state: ChatUiState,
     draft: String,
+    files: DraftFiles,
     preview: MaskResult?,
     snackbar: SnackbarHostState,
     onDraftChange: (String) -> Unit,
+    onAttach: () -> Unit,
+    onRemoveFile: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onRetry: () -> Unit,
@@ -171,17 +193,20 @@ private fun ChatScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onNewChat) { Icon(Icons.Default.Add, contentDescription = "New chat") }
+                    IconButton(onClick = onNewChat) { Icon(Icons.Default.Create, contentDescription = "New chat") }
                 },
             )
         },
         bottomBar = {
             Composer(
                 draft = draft,
+                files = files,
                 preview = preview,
                 replying = state.streaming != null,
                 enabled = state.settings.readyToChat,
                 onDraftChange = onDraftChange,
+                onAttach = onAttach,
+                onRemoveFile = onRemoveFile,
                 onSend = onSend,
                 onStop = onStop,
                 onOpenPreview = onOpenPreview,
@@ -271,10 +296,13 @@ private fun EmptyChat(
 @Composable
 private fun Composer(
     draft: String,
+    files: DraftFiles,
     preview: MaskResult?,
     replying: Boolean,
     enabled: Boolean,
     onDraftChange: (String) -> Unit,
+    onAttach: () -> Unit,
+    onRemoveFile: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onOpenPreview: () -> Unit,
@@ -286,8 +314,13 @@ private fun Composer(
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        if (draft.isNotBlank() && preview != null) PrivacyLine(preview.items.size, onOpenPreview)
+        DraftFileList(files, onRemoveFile)
+        val hasContent = draft.isNotBlank() || files.ready.isNotEmpty()
+        if (hasContent && preview != null) PrivacyLine(preview.items.size, onOpenPreview)
         Row(verticalAlignment = Alignment.Bottom) {
+            IconButton(onClick = onAttach, enabled = enabled, modifier = Modifier.padding(bottom = 4.dp).size(48.dp)) {
+                Icon(Icons.Default.Add, contentDescription = "Attach an image, PDF or Word file")
+            }
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChange,
@@ -309,7 +342,7 @@ private fun Composer(
             } else {
                 FilledIconButton(
                     onClick = onSend,
-                    enabled = enabled && draft.isNotBlank(),
+                    enabled = enabled && hasContent && files.reading == 0,
                     modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
                 ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") }
             }
