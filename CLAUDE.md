@@ -26,6 +26,7 @@ user's own Google Drive (hidden app folder) or OneDrive (app folder).
 - `core:data` chats, vault key, sync, sign-in
 - `feature:auth`, `feature:chat`, `feature:settings` screens
 
-## Next, in this order
-1. Small on-device detection model for names, companies and places
-2. `SETUP.md`: Google Cloud and Azure app registration (`MS_CLIENT_ID` in `local.properties`)
+Google Cloud and Azure registration: `SETUP.md`.
+
+## Next
+1. Small on-device detection model for names, companies and places. The user must pick the model before any download.
