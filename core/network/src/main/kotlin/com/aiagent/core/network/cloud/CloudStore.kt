@@ -35,6 +35,12 @@ interface CloudStore {
         content: ByteArray,
     ): CloudFile
 
+    /** Never replaces an existing file. Google Drive may end up with two; OneDrive keeps the first. */
+    suspend fun createIfAbsent(
+        name: String,
+        content: ByteArray,
+    )
+
     suspend fun update(
         file: CloudFile,
         content: ByteArray,

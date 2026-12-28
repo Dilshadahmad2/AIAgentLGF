@@ -46,6 +46,17 @@ internal class OneDriveStore(
         content: ByteArray,
     ): CloudFile = put("$FOLDER:/$name:/content", content)
 
+    override suspend fun createIfAbsent(
+        name: String,
+        content: ByteArray,
+    ) {
+        try {
+            put("$FOLDER:/$name:/content?@microsoft.graph.conflictBehavior=fail", content)
+        } catch (e: HttpException) {
+            if (e.code != 409) throw e
+        }
+    }
+
     override suspend fun update(
         file: CloudFile,
         content: ByteArray,

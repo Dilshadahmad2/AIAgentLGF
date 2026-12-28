@@ -102,9 +102,12 @@ fun SettingsRoute(
             HorizontalDivider()
             settings.account?.let {
                 StorageSection(it, state.sync, local.signingOut, viewModel::syncNow, onConnectStorage, viewModel::askSignOut)
+                if (it.type != StorageType.DEVICE) PasswordSection(viewModel::openVault)
             }
         }
     }
+
+    local.vault?.let { VaultDialogs(it, state.settings?.account?.email.orEmpty(), local, viewModel) }
 
     local.confirmSignOut?.let { lost ->
         AlertDialog(
@@ -116,7 +119,8 @@ fun SettingsRoute(
                         "$lost ${if (lost == 1) "change hasn't" else "changes haven't"} been uploaded and will be lost. " +
                             "Cancel and sync first to keep them."
                     } else {
-                        "Your chats stay in your cloud account. This phone's copy and your saved API keys will be removed."
+                        "Your chats stay in your cloud account. You need your password or recovery code to open them again. " +
+                            "This phone's copy and your saved API keys will be removed."
                     },
                 )
             },
@@ -342,7 +346,7 @@ private fun time(at: Long): String =
     DateUtils.formatDateTime(androidx.compose.ui.platform.LocalContext.current, at, DateUtils.FORMAT_SHOW_TIME)
 
 @Composable
-private fun Section(
+internal fun Section(
     title: String,
     content: @Composable () -> Unit,
 ) {

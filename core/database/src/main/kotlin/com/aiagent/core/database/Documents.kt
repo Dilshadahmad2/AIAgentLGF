@@ -56,6 +56,17 @@ interface DocumentDao {
     @Query("SELECT COUNT(*) FROM documents WHERE dirty = 1 OR deleted = 1")
     suspend fun pendingCount(): Int
 
+    @Query("SELECT id FROM documents WHERE deleted = 0")
+    suspend fun liveIds(): List<String>
+
+    /** Same content under another key, so nothing else about the row changes. */
+    @Query("UPDATE documents SET header = :header, payload = :payload WHERE id = :id AND deleted = 0")
+    suspend fun replaceSealed(
+        id: String,
+        header: ByteArray,
+        payload: ByteArray,
+    )
+
     @Upsert
     suspend fun upsert(document: DocumentEntity)
 

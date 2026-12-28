@@ -75,6 +75,13 @@ internal class GoogleDriveStore(
         return json(Request.Builder().url("$UPLOAD/files?uploadType=multipart&fields=$FIELDS").post(body)).toFile()
     }
 
+    override suspend fun createIfAbsent(
+        name: String,
+        content: ByteArray,
+    ) {
+        create(name, content)
+    }
+
     override suspend fun update(
         file: CloudFile,
         content: ByteArray,

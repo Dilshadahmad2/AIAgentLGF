@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.security.GeneralSecurityException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,6 +57,27 @@ class DocumentStore
         suspend fun delete(id: String) = mutex.withLock { dao.markDeleted(id) }
 
         suspend fun purge(id: String) = mutex.withLock { dao.purge(id) }
+
+        /** Switches to another account key and moves everything on this phone under it. */
+        suspend fun changeKey(key: ByteArray) =
+            mutex.withLock {
+                // Only one old key is remembered, so nothing may still depend on the one before it.
+                if (vault.hasKey()) sealAllAgain()
+                vault.setKey(key)
+                sealAllAgain()
+            }
+
+        private suspend fun sealAllAgain() =
+            dao.liveIds().forEach { id ->
+                val row = live(id) ?: return@forEach
+                try {
+                    val header = vault.open(row.header, headerContext(id))
+                    val payload = vault.open(row.payload, id)
+                    dao.replaceSealed(id, vault.seal(header, headerContext(id)), vault.seal(payload, id))
+                } catch (_: GeneralSecurityException) {
+                    // Already unreadable. Nothing to save.
+                }
+            }
 
         // region Sync
 
