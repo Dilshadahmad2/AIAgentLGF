@@ -1,0 +1,7 @@
+<resources>
+    <!-- Window theme only; all UI theming lives in Compose (AIAgentTheme in core:designsystem). -->
+    <style name="Theme.AIAgent" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+    <color name="window">#FFFAFBF9</color>
+</resources>
