@@ -6,6 +6,8 @@ enum class AiProvider(
     val label: String,
     val keyHelp: String,
 ) {
+    /** Login in the browser. The others need an API key from the user. */
+    OPENROUTER("OpenRouter", "openrouter.ai/settings/keys"),
     OPENAI("ChatGPT (OpenAI)", "platform.openai.com/api-keys"),
     ANTHROPIC("Claude (Anthropic)", "platform.claude.com"),
     GEMINI("Gemini (Google)", "aistudio.google.com/apikey"),
@@ -74,7 +76,7 @@ data class Account(
 
 data class AppSettings(
     val account: Account? = null,
-    val provider: AiProvider = AiProvider.OPENAI,
+    val provider: AiProvider = AiProvider.OPENROUTER,
     val models: Map<AiProvider, String> = emptyMap(),
     val customUrl: String = "",
     val providersWithKey: Set<AiProvider> = emptySet(),

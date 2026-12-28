@@ -62,13 +62,19 @@ class AiClient
             turns: List<AiTurn>,
         ): Flow<AiEvent> =
             when (endpoint.provider) {
-                AiProvider.OPENAI, AiProvider.CUSTOM -> openAi(endpoint, model, system, turns)
+                AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.CUSTOM -> openAi(endpoint, model, system, turns)
                 AiProvider.ANTHROPIC -> anthropic(endpoint, model, system, turns)
                 AiProvider.GEMINI -> gemini(endpoint, model, system, turns)
             }
 
         suspend fun models(endpoint: AiEndpoint): List<AiModel> =
             when (endpoint.provider) {
+                AiProvider.OPENROUTER ->
+                    items(http.json(openAiRequest(endpoint, "models").build())["data"]).mapNotNull {
+                        val id = it["id"].string ?: return@mapNotNull null
+                        val writesText = items(it["architecture"]["output_modalities"]).any { m -> m.string == "text" }
+                        if (writesText) AiModel(id, it["name"].string ?: id) else null
+                    }
                 AiProvider.OPENAI -> openAiModels(endpoint).filter { isOpenAiChatModel(it.id) }.sortedByDescending { it.id }
                 AiProvider.CUSTOM -> openAiModels(endpoint)
                 AiProvider.ANTHROPIC ->
@@ -91,7 +97,11 @@ class AiClient
             path: String,
         ): Request.Builder {
             val base =
-                if (endpoint.provider == AiProvider.CUSTOM) checkedCustomUrl(endpoint.customUrl) else "https://api.openai.com/v1"
+                when (endpoint.provider) {
+                    AiProvider.OPENROUTER -> "https://openrouter.ai/api/v1"
+                    AiProvider.CUSTOM -> checkedCustomUrl(endpoint.customUrl)
+                    else -> "https://api.openai.com/v1"
+                }
             val builder = Request.Builder().url("$base/$path")
             if (endpoint.apiKey.isNotEmpty()) builder.header("Authorization", "Bearer ${endpoint.apiKey}")
             return builder

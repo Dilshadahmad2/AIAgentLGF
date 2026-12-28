@@ -1,10 +1,13 @@
 package com.aiagent.feature.settings
 
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aiagent.core.data.AiSettingsRepository
 import com.aiagent.core.data.PrivateWordsRepository
 import com.aiagent.core.data.auth.AuthRepository
+import com.aiagent.core.data.auth.OpenRouterAuth
+import com.aiagent.core.data.auth.SignInCancelledException
 import com.aiagent.core.data.userMessage
 import com.aiagent.core.model.AiModel
 import com.aiagent.core.model.AiProvider
@@ -12,6 +15,7 @@ import com.aiagent.core.model.AppSettings
 import com.aiagent.core.model.SyncState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +37,11 @@ data class LocalState(
     val models: List<AiModel> = emptyList(),
     val modelsFor: AiProvider? = null,
     val loadingModels: Boolean = false,
+    /** Waiting for the user to finish the OpenRouter login in the browser. */
+    val connecting: Boolean = false,
+    val browser: Intent? = null,
+    /** Goes up when a login finishes, to open the model list. */
+    val connected: Int = 0,
     val error: String? = null,
     /** Set while asking to confirm sign-out: how many changes would be lost. */
     val confirmSignOut: Int? = null,
@@ -65,7 +74,10 @@ class SettingsViewModel
         private val ai: AiSettingsRepository,
         private val words: PrivateWordsRepository,
         private val auth: AuthRepository,
+        private val openRouter: OpenRouterAuth,
     ) : ViewModel() {
+        private var login: Job? = null
+
         private val local = MutableStateFlow(LocalState())
 
         val state: StateFlow<SettingsUiState> =
@@ -73,6 +85,36 @@ class SettingsViewModel
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
         fun selectProvider(provider: AiProvider) = run { ai.setProvider(provider) }
+
+        fun connectOpenRouter() {
+            if (login?.isActive == true) return
+            local.update { it.copy(connecting = true, error = null) }
+            login =
+                viewModelScope.launch {
+                    try {
+                        openRouter.connect { page -> local.update { it.copy(browser = page) } }
+                        local.update { it.copy(connected = it.connected + 1) }
+                        loadModels(AiProvider.OPENROUTER)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: SignInCancelledException) {
+                        // The user said no. Nothing to report.
+                    } catch (e: Exception) {
+                        local.update { it.copy(error = e.userMessage()) }
+                    } finally {
+                        local.update { it.copy(connecting = false, browser = null) }
+                    }
+                }
+        }
+
+        fun cancelConnect() {
+            login?.cancel()
+        }
+
+        fun browserOpened(failed: Boolean) {
+            local.update { it.copy(browser = null, error = if (failed) "No browser found on this phone." else it.error) }
+            if (failed) cancelConnect()
+        }
 
         /** Saves the connection details, then checks them by loading the model list. */
         fun connect(

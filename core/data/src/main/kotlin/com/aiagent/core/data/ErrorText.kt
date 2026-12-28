@@ -12,7 +12,8 @@ fun Throwable.userMessage(): String =
     when (this) {
         is HttpException ->
             when (code) {
-                401, 403 -> "Access was refused. Check the API key. ($message)"
+                401, 403 -> "Access was refused. Check your AI login or key. ($message)"
+                402 -> "Your AI account needs more credit. ($message)"
                 404 -> "Not found. The model or address may be wrong. ($message)"
                 429 -> "Rate limit or quota reached. ($message)"
                 in 300..399 -> "The server tried to redirect. Check the address."

@@ -79,7 +79,7 @@ class SettingsStore
             val type = StorageType.entries.find { it.name == prefs[ACCOUNT_TYPE] }
             return AppSettings(
                 account = type?.let { Account(it, prefs[ACCOUNT_ID].orEmpty(), prefs[ACCOUNT_EMAIL].orEmpty()) },
-                provider = AiProvider.entries.find { it.name == prefs[PROVIDER] } ?: AiProvider.OPENAI,
+                provider = AiProvider.entries.find { it.name == prefs[PROVIDER] } ?: AiProvider.OPENROUTER,
                 models =
                     AiProvider.entries
                         .mapNotNull { provider -> prefs[modelKey(provider)]?.let { provider to it } }
