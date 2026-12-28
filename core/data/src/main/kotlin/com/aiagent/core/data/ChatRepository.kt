@@ -1,7 +1,10 @@
 package com.aiagent.core.data
 
+import android.net.Uri
 import com.aiagent.core.data.sync.SyncScheduler
 import com.aiagent.core.data.vault.DocumentStore
+import com.aiagent.core.files.FileReader
+import com.aiagent.core.model.AttachedText
 import com.aiagent.core.model.ChatMessage
 import com.aiagent.core.model.Conversation
 import com.aiagent.core.model.MaskResult
@@ -36,6 +39,7 @@ class ChatRepository
         private val words: PrivateWordsRepository,
         private val ai: AiSettingsRepository,
         private val client: AiClient,
+        private val files: FileReader,
         private val sync: SyncScheduler,
         @AppScope private val scope: CoroutineScope,
     ) {
@@ -45,26 +49,36 @@ class ChatRepository
         /** Chat id -> reply so far, with real values already put back. Present while waiting too. */
         val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
 
-        /** What [text] would look like to the AI. */
+        /** Takes the text out of an image, PDF or Word file, on the phone. */
+        suspend fun read(file: Uri): AttachedText = files.read(file)
+
+        /** What [text] and [attached] would look like to the AI. */
         suspend fun preview(
             conversationId: String,
             text: String,
+            attached: List<AttachedText>,
         ): MaskResult =
             withContext(Dispatchers.Default) {
-                PrivacyMasker.mask(text, documents.conversation(conversationId)?.tokens.orEmpty(), words.current())
+                PrivacyMasker.mask(
+                    ChatMessage.promptOf(text, attached),
+                    documents.conversation(conversationId)?.tokens.orEmpty(),
+                    words.current(),
+                )
             }
 
         suspend fun send(
             conversationId: String,
             text: String,
+            attached: List<AttachedText>,
         ) {
             if (conversationId in _streaming.value) return
             val privateWords = words.current()
             documents.updateConversation(conversationId) { existing ->
-                val chat = existing ?: Conversation(conversationId, title = titleFor(text), updatedAt = 0)
-                val masked = PrivacyMasker.mask(text, chat.tokens, privateWords)
+                val chat = existing ?: Conversation(conversationId, title = titleFor(text.ifBlank { attached.firstOrNull()?.name.orEmpty() }), updatedAt = 0)
+                val message = ChatMessage(newId(), Role.USER, text, now(), files = attached)
+                val masked = PrivacyMasker.mask(message.prompt, chat.tokens, privateWords)
                 chat.copy(
-                    messages = chat.messages + ChatMessage(newId(), Role.USER, text, now(), sentText = masked.text),
+                    messages = chat.messages + message.copy(sentText = masked.text),
                     tokens = masked.tokens,
                 )
             }
@@ -113,8 +127,8 @@ class ChatRepository
                 documents.updateConversation(conversationId) { chat ->
                     tokens = chat?.tokens.orEmpty()
                     turns =
-                        chat?.messages.orEmpty().filter { it.text.isNotBlank() }.map { message ->
-                            val masked = PrivacyMasker.mask(message.text, tokens, privateWords)
+                        chat?.messages.orEmpty().filter { it.prompt.isNotBlank() }.map { message ->
+                            val masked = PrivacyMasker.mask(message.prompt, tokens, privateWords)
                             tokens = masked.tokens
                             AiTurn(message.role, masked.text)
                         }

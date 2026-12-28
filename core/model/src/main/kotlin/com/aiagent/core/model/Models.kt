@@ -21,6 +21,17 @@ data class AiModel(
 
 enum class Role { USER, ASSISTANT }
 
+/** Text taken from a file the user attached. The file itself is not kept or sent. */
+@Serializable
+data class AttachedText(
+    val id: String,
+    /** Shown to the user only. It may hold a real name, so the AI gets "File 1" instead. */
+    val name: String,
+    val kind: String,
+    val text: String,
+    val note: String? = null,
+)
+
 @Serializable
 data class ChatMessage(
     val id: String,
@@ -31,7 +42,24 @@ data class ChatMessage(
     val sentText: String? = null,
     val model: String? = null,
     val error: String? = null,
-)
+    val files: List<AttachedText> = emptyList(),
+) {
+    /** The message as the AI should read it, before masking. */
+    val prompt: String get() = promptOf(text, files)
+
+    companion object {
+        fun promptOf(
+            text: String,
+            files: List<AttachedText>,
+        ): String =
+            (
+                listOf(text) +
+                    files.mapIndexed { index, file ->
+                        "--- File ${index + 1} (${file.kind}) ---\n${file.text}\n--- End of file ${index + 1} ---"
+                    }
+            ).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+}
 
 /** Only ever stored encrypted. [tokens] maps placeholder -> real value and is never sent to an AI. */
 @Serializable

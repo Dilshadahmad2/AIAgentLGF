@@ -6,6 +6,8 @@ internal class Detector(
     val kind: String,
     pattern: String,
     val group: Int = 0,
+    /** Also look for values split over two lines, which is common in files. */
+    val wraps: Boolean = false,
     val accept: (String) -> Boolean = { true },
 ) {
     val regex = Regex(pattern)
@@ -38,8 +40,8 @@ internal object Detectors {
             Detector("EMAIL", """[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"""),
             Detector("UPI", """\b[A-Za-z0-9._\-]{2,}@[A-Za-z]{2,}\b"""),
             // Money
-            Detector("IBAN", """\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b""", accept = ::validIban),
-            Detector("CARD", """(?<![0-9])[0-9](?:[ \-]?[0-9]){12,18}(?![0-9])""", accept = ::validCard),
+            Detector("IBAN", """\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b""", wraps = true, accept = ::validIban),
+            Detector("CARD", """(?<![0-9])[0-9](?:[ \-]?[0-9]){12,18}(?![0-9])""", wraps = true, accept = ::validCard),
             Detector(
                 "ACCOUNT",
                 """(?i)\b(?:a/c|acct|acc|account)\b[^0-9\n]{0,20}([0-9][0-9 \-]{4,20}[0-9])""",
@@ -47,7 +49,7 @@ internal object Detectors {
             ),
             Detector("BANKCODE", """(?i)\b[A-Z]{4}0[A-Z0-9]{6}\b""", accept = { v -> v.count(Char::isDigit) >= 4 }),
             // Government and vehicle IDs
-            Detector("ID", """(?<![0-9])[2-9][0-9]{3}[ \-]?[0-9]{4}[ \-]?[0-9]{4}(?![0-9])"""),
+            Detector("ID", """(?<![0-9])[2-9][0-9]{3}[ \-]?[0-9]{4}[ \-]?[0-9]{4}(?![0-9])""", wraps = true),
             Detector("ID", """(?i)\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b"""),
             Detector("ID", """(?i)\b[A-Z]{5}[0-9]{4}[A-Z]\b"""),
             Detector("ID", """(?<![0-9])[0-9]{3}-[0-9]{2}-[0-9]{4}(?![0-9])"""),
