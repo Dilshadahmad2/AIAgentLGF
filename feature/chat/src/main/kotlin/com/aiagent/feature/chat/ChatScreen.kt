@@ -247,7 +247,7 @@ private fun EmptyChat(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            if (ready) "What do you want to ask?" else "Choose an AI to start",
+            if (ready) "What do you want to ask?" else "Connect an AI to start",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
@@ -257,14 +257,14 @@ private fun EmptyChat(
                 "Emails, phone numbers, cards, IDs and passwords are swapped out before sending. " +
                     "Tap the lock line above the text box to check what the AI will see."
             } else {
-                "You'll need an API key from the AI service, or your own server."
+                "Log in to OpenRouter once and pick from many AIs. No API key to copy."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        if (!ready) Button(onClick = onOpenSettings) { Text("Set up an AI") }
+        if (!ready) Button(onClick = onOpenSettings) { Text("Connect AI") }
     }
 }
 

@@ -13,6 +13,8 @@ user's own Google Drive (hidden app folder) or OneDrive (app folder).
 - The chat key goes to the cloud only locked with the password and with the recovery code (`VaultFile`). Check that the
   folder belongs to our key (`CloudVault.check`) before every upload. We can't reset a lost password.
 - No HTTP logging. AI login tokens and keys stay on the phone, sealed by Android Keystore.
+- The main AI login is OpenRouter (OAuth PKCE, callback on 127.0.0.1). Don't add login with Claude.ai accounts:
+  Anthropic doesn't permit it in third-party apps.
 - Markdown links and images in replies stay plain text: opening one could leak a restored value.
 
 ## Where things are
@@ -23,7 +25,6 @@ user's own Google Drive (hidden app folder) or OneDrive (app folder).
 - `feature:auth`, `feature:chat`, `feature:settings` screens
 
 ## Next, in this order
-1. AI sign-in without API keys
-2. Small on-device detection model for names, companies and places
-3. Read images (on-device OCR), PDF and Word files; send only the masked text
-4. `SETUP.md`: Google Cloud and Azure app registration (`MS_CLIENT_ID` in `local.properties`)
+1. Small on-device detection model for names, companies and places
+2. Read images (on-device OCR), PDF and Word files; send only the masked text
+3. `SETUP.md`: Google Cloud and Azure app registration (`MS_CLIENT_ID` in `local.properties`)
