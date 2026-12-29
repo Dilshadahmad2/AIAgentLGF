@@ -8,6 +8,7 @@ import com.aiagent.core.model.AttachedText
 import com.aiagent.core.model.ChatMessage
 import com.aiagent.core.model.Conversation
 import com.aiagent.core.model.MaskResult
+import com.aiagent.core.model.NameModelState
 import com.aiagent.core.model.Role
 import com.aiagent.core.network.ai.AiClient
 import com.aiagent.core.network.ai.AiEvent
@@ -36,7 +37,7 @@ class ChatRepository
     @Inject
     constructor(
         private val documents: DocumentStore,
-        private val words: PrivateWordsRepository,
+        private val masker: TextMasker,
         private val ai: AiSettingsRepository,
         private val client: AiClient,
         private val files: FileReader,
@@ -59,39 +60,45 @@ class ChatRepository
             attached: List<AttachedText>,
         ): MaskResult =
             withContext(Dispatchers.Default) {
-                PrivacyMasker.mask(
+                masker.mask(
                     ChatMessage.promptOf(text, attached),
                     documents.conversation(conversationId)?.tokens.orEmpty(),
-                    words.current(),
+                    findNames = masker.nameModel.value == NameModelState.Ready,
                 )
             }
 
+        /** Throws [NamesUnavailableException] if names can't be checked, unless [withoutNames] is true. */
         suspend fun send(
             conversationId: String,
             text: String,
             attached: List<AttachedText>,
+            withoutNames: Boolean,
         ) {
             if (conversationId in _streaming.value) return
-            val privateWords = words.current()
+            // Slow for long files, so it happens before the chat is locked for the change.
+            if (!withoutNames) masker.prepare(ChatMessage.promptOf(text, attached))
             documents.updateConversation(conversationId) { existing ->
                 val chat = existing ?: Conversation(conversationId, title = titleFor(text.ifBlank { attached.firstOrNull()?.name.orEmpty() }), updatedAt = 0)
-                val message = ChatMessage(newId(), Role.USER, text, now(), files = attached)
-                val masked = PrivacyMasker.mask(message.prompt, chat.tokens, privateWords)
+                val message = ChatMessage(newId(), Role.USER, text, now(), files = attached, namesChecked = !withoutNames)
+                val masked = masker.mask(message.prompt, chat.tokens, findNames = !withoutNames)
                 chat.copy(
                     messages = chat.messages + message.copy(sentText = masked.text),
                     tokens = masked.tokens,
                 )
             }
-            reply(conversationId)
+            reply(conversationId, withoutNames)
         }
 
         /** Drops a failed or unwanted last reply and asks again. */
-        suspend fun retry(conversationId: String) {
+        suspend fun retry(
+            conversationId: String,
+            withoutNames: Boolean,
+        ) {
             if (conversationId in _streaming.value) return
             documents.updateConversation(conversationId) { chat ->
                 chat?.copy(messages = chat.messages.dropLastWhile { it.role == Role.ASSISTANT })
             }
-            reply(conversationId)
+            reply(conversationId, withoutNames)
         }
 
         /** Keeps what has arrived so far. */
@@ -101,9 +108,12 @@ class ChatRepository
 
         fun stopAll() = jobs.values.forEach { it.cancel() }
 
-        private fun reply(conversationId: String) {
+        private fun reply(
+            conversationId: String,
+            withoutNames: Boolean,
+        ) {
             _streaming.update { it + (conversationId to "") }
-            val job = scope.launch(start = CoroutineStart.LAZY) { runReply(conversationId) }
+            val job = scope.launch(start = CoroutineStart.LAZY) { runReply(conversationId, withoutNames) }
             jobs[conversationId] = job
             job.invokeOnCompletion {
                 jobs.remove(conversationId, job)
@@ -112,7 +122,13 @@ class ChatRepository
             job.start()
         }
 
-        private suspend fun runReply(conversationId: String) {
+        /** Replies need no check: a name in one is either already in the map or came from the AI itself. */
+        private fun needsNameCheck(message: ChatMessage) = message.role == Role.USER && !message.namesChecked
+
+        private suspend fun runReply(
+            conversationId: String,
+            withoutNames: Boolean,
+        ) {
             val raw = StringBuilder()
             var tokens = emptyMap<String, String>()
             var model: String? = null
@@ -120,7 +136,10 @@ class ChatRepository
             try {
                 val settings = ai.settings.first()
                 model = settings.model ?: error("Choose a model in Settings first.")
-                val privateWords = words.current()
+                if (!withoutNames) {
+                    val messages = documents.conversation(conversationId)?.messages.orEmpty()
+                    messages.filter(::needsNameCheck).forEach { masker.prepare(it.prompt) }
+                }
                 var turns = emptyList<AiTurn>()
                 // Every turn is masked again from the real text, so a word made private today
                 // is also hidden in older messages. The map is saved before anything is sent.
@@ -128,11 +147,14 @@ class ChatRepository
                     tokens = chat?.tokens.orEmpty()
                     turns =
                         chat?.messages.orEmpty().filter { it.prompt.isNotBlank() }.map { message ->
-                            val masked = PrivacyMasker.mask(message.prompt, tokens, privateWords)
+                            val masked = masker.mask(message.prompt, tokens, findNames = !withoutNames && needsNameCheck(message))
                             tokens = masked.tokens
                             AiTurn(message.role, masked.text)
                         }
-                    chat?.copy(tokens = tokens)
+                    chat?.copy(
+                        tokens = tokens,
+                        messages = chat.messages.map { if (withoutNames) it else it.copy(namesChecked = true) },
+                    )
                 } ?: return
                 client.stream(ai.endpoint(settings.provider), model, SYSTEM_PROMPT, turns).collect { event ->
                     when (event) {

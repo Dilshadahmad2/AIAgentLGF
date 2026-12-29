@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aiagent.core.data.AiSettingsRepository
 import com.aiagent.core.data.PrivateWordsRepository
+import com.aiagent.core.data.TextMasker
 import com.aiagent.core.data.auth.AuthRepository
 import com.aiagent.core.data.auth.OpenRouterAuth
 import com.aiagent.core.data.auth.SignInCancelledException
@@ -12,6 +13,7 @@ import com.aiagent.core.data.userMessage
 import com.aiagent.core.model.AiModel
 import com.aiagent.core.model.AiProvider
 import com.aiagent.core.model.AppSettings
+import com.aiagent.core.model.NameModelState
 import com.aiagent.core.model.SyncState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -27,9 +29,15 @@ import javax.inject.Inject
 
 data class SettingsUiState(
     val settings: AppSettings? = null,
-    val words: List<String> = emptyList(),
+    val words: WordsState = WordsState(),
     val sync: SyncState = SyncState.Idle,
     val local: LocalState = LocalState(),
+)
+
+data class WordsState(
+    val hidden: List<String> = emptyList(),
+    val shown: List<String> = emptyList(),
+    val nameModel: NameModelState = NameModelState.Ready,
 )
 
 /** State that belongs to this screen only. */
@@ -73,6 +81,7 @@ class SettingsViewModel
     constructor(
         private val ai: AiSettingsRepository,
         private val words: PrivateWordsRepository,
+        private val masker: TextMasker,
         private val auth: AuthRepository,
         private val openRouter: OpenRouterAuth,
     ) : ViewModel() {
@@ -80,8 +89,10 @@ class SettingsViewModel
 
         private val local = MutableStateFlow(LocalState())
 
+        private val wordsState = combine(words.words, words.shown, masker.nameModel, ::WordsState)
+
         val state: StateFlow<SettingsUiState> =
-            combine(ai.settings, words.words, auth.syncState, local, ::SettingsUiState)
+            combine(ai.settings, wordsState, auth.syncState, local, ::SettingsUiState)
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
         fun selectProvider(provider: AiProvider) = run { ai.setProvider(provider) }
@@ -140,6 +151,10 @@ class SettingsViewModel
         fun addWord(word: String) = run { words.add(word) }
 
         fun removeWord(word: String) = run { words.remove(word) }
+
+        fun downloadNames() = masker.downloadNameModel()
+
+        fun cancelNamesDownload() = masker.cancelNameModelDownload()
 
         fun syncNow() = run { auth.syncNow() }
 

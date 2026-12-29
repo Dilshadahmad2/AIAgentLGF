@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aiagent.core.designsystem.theme.AppTheme
 import com.aiagent.core.model.ChatMessage
 import com.aiagent.core.model.MaskResult
+import com.aiagent.core.model.NameModelState
 import com.aiagent.core.model.Role
 import kotlinx.coroutines.launch
 
@@ -76,7 +77,12 @@ fun ChatRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val files by viewModel.files.collectAsStateWithLifecycle()
-    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val latest by viewModel.preview.collectAsStateWithLifecycle()
+    val nameModel by viewModel.nameModel.collectAsStateWithLifecycle()
+    val askNames by viewModel.askNames.collectAsStateWithLifecycle()
+    // Null while the current draft is still being checked. An older result must not pass for this one.
+    val preview =
+        latest?.takeIf { it.conversationId == state.conversationId && it.text == draft && it.files == files.ready }?.mask
     val history by viewModel.history.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -132,6 +138,9 @@ fun ChatRoute(
             draft = draft,
             files = files,
             preview = preview,
+            nameModel = nameModel,
+            onDownloadNames = viewModel::downloadNames,
+            onCancelNames = viewModel::cancelNamesDownload,
             snackbar = snackbar,
             onDraftChange = viewModel::onDraftChange,
             onAttach = { picker.launch(FILE_TYPES) },
@@ -146,9 +155,18 @@ fun ChatRoute(
         )
     }
 
-    val shown = preview
-    if (showPreview && shown != null && (draft.isNotBlank() || files.ready.isNotEmpty())) {
-        PreviewSheet(shown, onHideWord = viewModel::hideWord, onDismiss = { showPreview = false })
+    if (showPreview && (draft.isNotBlank() || files.ready.isNotEmpty())) {
+        PreviewSheet(
+            preview,
+            namesChecked = nameModel == NameModelState.Ready,
+            onHideWord = viewModel::hideWord,
+            onShowName = viewModel::showName,
+            onDismiss = { showPreview = false },
+        )
+    }
+
+    if (askNames != null) {
+        NamesDialog(nameModel, viewModel::downloadNames, viewModel::sendAnyway, viewModel::dismissNames)
     }
 }
 
@@ -159,6 +177,9 @@ private fun ChatScreen(
     draft: String,
     files: DraftFiles,
     preview: MaskResult?,
+    nameModel: NameModelState,
+    onDownloadNames: () -> Unit,
+    onCancelNames: () -> Unit,
     snackbar: SnackbarHostState,
     onDraftChange: (String) -> Unit,
     onAttach: () -> Unit,
@@ -199,6 +220,9 @@ private fun ChatScreen(
         },
         bottomBar = {
             Composer(
+                nameModel = nameModel,
+                onDownloadNames = onDownloadNames,
+                onCancelNames = onCancelNames,
                 draft = draft,
                 files = files,
                 preview = preview,
@@ -279,7 +303,7 @@ private fun EmptyChat(
         )
         Text(
             if (ready) {
-                "Emails, phone numbers, cards, IDs and passwords are swapped out before sending. " +
+                "Names, emails, phone numbers, cards, IDs and passwords are swapped out before sending. " +
                     "Tap the lock line above the text box to check what the AI will see."
             } else {
                 "Log in to OpenRouter once and pick from many AIs. No API key to copy."
@@ -295,6 +319,9 @@ private fun EmptyChat(
 
 @Composable
 private fun Composer(
+    nameModel: NameModelState,
+    onDownloadNames: () -> Unit,
+    onCancelNames: () -> Unit,
     draft: String,
     files: DraftFiles,
     preview: MaskResult?,
@@ -314,9 +341,10 @@ private fun Composer(
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        if (enabled) NamesBar(nameModel, onDownloadNames, onCancelNames)
         DraftFileList(files, onRemoveFile)
         val hasContent = draft.isNotBlank() || files.ready.isNotEmpty()
-        if (hasContent && preview != null) PrivacyLine(preview.items.size, onOpenPreview)
+        if (hasContent) PrivacyLine(preview?.items?.size, onOpenPreview)
         Row(verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = onAttach, enabled = enabled, modifier = Modifier.padding(bottom = 4.dp).size(48.dp)) {
                 Icon(Icons.Default.Add, contentDescription = "Attach an image, PDF or Word file")
@@ -352,11 +380,11 @@ private fun Composer(
 
 @Composable
 private fun PrivacyLine(
-    count: Int,
+    count: Int?,
     onClick: () -> Unit,
 ) {
     val colors = AppTheme.protected
-    val highlighted = count > 0
+    val highlighted = count != null && count > 0
     val content = if (highlighted) colors.text else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier
@@ -372,6 +400,7 @@ private fun PrivacyLine(
         Spacer(Modifier.width(10.dp))
         Text(
             when (count) {
+                null -> "Looking for private details…"
                 0 -> "Nothing hidden"
                 1 -> "1 detail hidden"
                 else -> "$count details hidden"

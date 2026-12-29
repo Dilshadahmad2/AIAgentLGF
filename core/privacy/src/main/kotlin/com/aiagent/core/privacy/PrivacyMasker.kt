@@ -1,5 +1,6 @@
 package com.aiagent.core.privacy
 
+import com.aiagent.core.model.FoundName
 import com.aiagent.core.model.MaskResult
 import com.aiagent.core.model.ProtectedItem
 
@@ -8,7 +9,8 @@ import com.aiagent.core.model.ProtectedItem
  * them back in replies. Runs fully offline. The same value keeps the same placeholder within a chat,
  * so the AI can still follow who or what is meant.
  *
- * Detection is pattern based: anything it does not recognise is NOT hidden. It prefers hiding too much.
+ * Patterns find structured data. [FoundName]s from the on-device model add names, companies and places. Anything
+ * neither recognises is NOT hidden. It prefers hiding too much.
  */
 object PrivacyMasker {
     private class Span(
@@ -21,13 +23,24 @@ object PrivacyMasker {
         text: String,
         tokens: Map<String, String> = emptyMap(),
         privateWords: List<String> = emptyList(),
+        names: List<FoundName> = emptyList(),
+        /** Names the user chose to show. Private words still win. */
+        shown: List<String> = emptyList(),
     ): MaskResult {
         // Same length as text, so spans line up. Makes non-Latin digits visible to the patterns.
         val scan = String(CharArray(text.length) { asciiDigit(text[it]) })
         val oneLine = scan.replace('\n', ' ')
         val taken = mutableListOf<Span>()
 
+        val showing = shown.mapTo(HashSet()) { sameValue(it) }
+
+        fun mayShow(
+            kind: String,
+            value: String,
+        ) = kind in FoundName.KINDS && sameValue(value) in showing
+
         fun take(span: Span) {
+            if (mayShow(span.kind, text.substring(span.start, span.end))) return
             if (span.end > span.start && taken.none { span.start < it.end && it.start < span.end }) taken += span
         }
 
@@ -42,6 +55,12 @@ object PrivacyMasker {
             (detector.regex.findAll(scan) + wrapped).forEach { match ->
                 val group = match.groups[detector.group] ?: return@forEach
                 if (detector.accept(group.value)) take(group.range.toSpan(detector.kind))
+            }
+        }
+        // Before known values, so a known "Asha" can't leave "Verma" of a new "Asha Verma" readable.
+        names.forEach { name ->
+            if (!mayShow(name.kind, text.substring(name.start, name.end))) {
+                uncovered(text, name, taken.map { it.start until it.end }).forEach { take(it.toSpan(name.kind)) }
             }
         }
         tokens.entries
@@ -80,6 +99,29 @@ object PrivacyMasker {
         text: String,
         tokens: Map<String, String>,
     ): String = restore(HALF_TOKEN.replace(text, ""), tokens)
+
+    /** The words of [name] that no other rule has taken yet. */
+    private fun uncovered(
+        text: String,
+        name: FoundName,
+        taken: List<IntRange>,
+    ): List<IntRange> {
+        val left = mutableListOf<IntRange>()
+        var start = -1
+        for (index in name.start..name.end) {
+            val free = index < name.end && taken.none { index in it }
+            if (free && start < 0) start = index
+            if (!free && start >= 0) {
+                left += start until index
+                start = -1
+            }
+        }
+        return left.mapNotNull { range ->
+            val first = range.firstOrNull { text[it].isLetterOrDigit() } ?: return@mapNotNull null
+            val last = range.last { !text[it].isWhitespace() && text[it] !in ".-&" }
+            first..last
+        }
+    }
 
     private fun nextToken(
         kind: String,

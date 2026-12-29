@@ -24,6 +24,8 @@ playServicesAuth = "21.5.1"
 appauth = "0.11.1"
 mlkitTextDevanagari = "16.0.1"
 pdfboxAndroid = "2.0.27.0"
+# Don't upgrade without checking: 1.32.0 sends usage data out of the phone. This version has no such code.
+onnxruntime = "1.23.2"
 junit = "4.13.2"
 googleServices = "4.4.2"
 spotless = "7.2.1"
@@ -70,6 +72,9 @@ appauth = { module = "net.openid:appauth", version.ref = "appauth" }
 # Reading attached files on the phone
 mlkit-text-recognition-devanagari = { module = "com.google.mlkit:text-recognition-devanagari", version.ref = "mlkitTextDevanagari" }
 pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfboxAndroid" }
+
+# Finding names on the phone
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 
 # DI
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }

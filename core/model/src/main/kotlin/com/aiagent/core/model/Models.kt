@@ -43,6 +43,8 @@ data class ChatMessage(
     val model: String? = null,
     val error: String? = null,
     val files: List<AttachedText> = emptyList(),
+    /** The name model has read this message, and what it found is in the chat's placeholder map. */
+    val namesChecked: Boolean = false,
 ) {
     /** The message as the AI should read it, before masking. */
     val prompt: String get() = promptOf(text, files)
@@ -81,6 +83,33 @@ data class ProtectedItem(
     val token: String,
     val value: String,
 )
+
+/** A name, company or place found by the on-device model. [end] is exclusive. */
+data class FoundName(
+    val start: Int,
+    val end: Int,
+    val kind: String,
+) {
+    companion object {
+        /** The user may choose to show these. The model often hides well-known names too. */
+        val KINDS = setOf("NAME", "COMPANY", "PLACE")
+    }
+}
+
+/** The on-device model that finds names. */
+sealed interface NameModelState {
+    data object Missing : NameModelState
+
+    data class Downloading(
+        val percent: Int,
+    ) : NameModelState
+
+    data object Ready : NameModelState
+
+    data class Failed(
+        val message: String,
+    ) : NameModelState
+}
 
 data class MaskResult(
     val text: String,

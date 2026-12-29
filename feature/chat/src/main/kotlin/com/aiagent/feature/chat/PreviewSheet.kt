@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,14 +25,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.aiagent.core.model.FoundName
 import com.aiagent.core.model.MaskResult
 
 /** Shows the exact text that will leave the phone, and lets the user hide something that was missed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PreviewSheet(
-    preview: MaskResult,
+    /** Null while it is being worked out. */
+    preview: MaskResult?,
+    namesChecked: Boolean,
     onHideWord: (String) -> Unit,
+    onShowName: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var word by remember { mutableStateOf("") }
@@ -44,6 +49,13 @@ internal fun PreviewSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("What the AI will get", style = MaterialTheme.typography.titleLarge)
+            if (preview == null) {
+                Text("Looking for private details…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                return@Column
+            }
+            if (!namesChecked) {
+                Text("Names, companies and places are not checked. Look for them yourself.", color = MaterialTheme.colorScheme.error)
+            }
             Text(
                 highlight(preview.text, preview.items.map { it.token }),
                 modifier =
@@ -55,9 +67,16 @@ internal fun PreviewSheet(
             if (preview.items.isNotEmpty()) {
                 Text("Hidden", style = MaterialTheme.typography.titleSmall)
                 preview.items.forEach { item ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Text(item.value, Modifier.weight(1f))
                         Text(item.token, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (item.token.trim('[').substringBeforeLast('_') in FoundName.KINDS) {
+                            TextButton(onClick = { onShowName(item.value) }) { Text("Don't hide") }
+                        }
                     }
                 }
             }
